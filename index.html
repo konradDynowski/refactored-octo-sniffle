@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Timer do jogi</title>
+<style>
+  :root{color-scheme:light dark}
+  *{box-sizing:border-box}
+  body{font-family:-apple-system,system-ui,sans-serif;margin:0;padding:16px;max-width:560px;margin-inline:auto;line-height:1.45}
+  h1{font-size:20px;margin:0 0 12px}
+  select,button,textarea,input{font:inherit}
+  select{width:100%;padding:10px;border-radius:10px;margin-bottom:12px}
+  #now{font-size:26px;font-weight:600;min-height:36px;text-align:center}
+  #clock{font-size:64px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums;margin:4px 0}
+  #next{text-align:center;opacity:.7;min-height:24px;margin-bottom:14px}
+  .row{display:flex;gap:8px;flex-wrap:wrap}
+  button{flex:1;padding:12px;border-radius:10px;border:1px solid #8884;background:transparent;cursor:pointer}
+  button.primary{background:#2e7d5b;color:#fff;border-color:transparent}
+  ul{list-style:none;padding:0;margin:16px 0}
+  li{display:flex;justify-content:space-between;padding:7px 10px;border-radius:8px}
+  li.active{background:#2e7d5b22;font-weight:600}
+  li.done{opacity:.45}
+  details{margin-top:18px}
+  textarea{width:100%;min-height:110px;border-radius:10px;padding:10px}
+  .hint{font-size:13px;opacity:.7}
+</style>
+</head>
+<body>
+<h1>🧘 Timer do jogi</h1>
+<select id="routine"></select>
+<div id="now">Gotowy</div>
+<div id="clock">0:00</div>
+<div id="next"></div>
+<div class="row">
+  <button id="start" class="primary">Start</button>
+  <button id="pause">Pauza</button>
+  <button id="skip">Pomiń</button>
+  <button id="reset">Reset</button>
+</div>
+<ul id="list"></ul>
+<details>
+  <summary>Własny zestaw (wklej listę)</summary>
+  <p class="hint">Jedna pozycja na linię: <code>nazwa | sekundy</code> albo <code>nazwa | 1:30</code>. Dopisz <code>*</code> na końcu nazwy, jeśli ma być wypowiedziana.</p>
+  <textarea id="paste" placeholder="Balasana* | 60&#10;Cat–Cow | 60"></textarea>
+  <div class="row" style="margin-top:8px"><button id="loadPaste">Wczytaj zestaw</button><button id="testSound">Test dźwięku</button></div>
+</details>
+<script>
+const BUILTIN=[
+ {name:"Tydzień 1 · Sesja B — joga",items:[["Balasana",60,1],["Cat–Cow",60,1],["Downward Dog",60,1],["Low Lunge — lewa strona",120,1],["Low Lunge — prawa strona",120,1],["Half Split — lewa strona",60,1],["Half Split — prawa strona",60,1],["Thread the Needle — lewa strona",60,1],["Thread the Needle — prawa strona",60,1],["Sphinx",60,1],["Supine Twist — lewa strona",60,1],["Supine Twist — prawa strona",60,1],["Savasana",60,1]]},
+ {name:"Tydzień 1 · Sesja B — EMOM",items:[["10 swings",60,1],["5 reverse lunges na stronę",60,1],["5 pompek",60,1],["Odpoczynek",60,1],["10 swings",60,1],["5 reverse lunges na stronę",60,1],["5 pompek",60,1],["Odpoczynek",60,1],["10 swings",60,1],["5 reverse lunges na stronę",60,1],["5 pompek",60,1],["Odpoczynek",60,1]]}
+];
+let routines=BUILTIN.slice();
+try{const s=JSON.parse(localStorage.getItem("timer-routines")||"null");if(s&&s.length)routines=s;}catch(e){}
+let cur=0,idx=-1,left=0,timer=null,running=false,prep=false;
+const $=id=>document.getElementById(id);
+const sel=$("routine");
+function fmt(s){return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")}
+function renderSel(){sel.innerHTML=routines.map((r,i)=>`<option value="${i}">${r.name}</option>`).join("");sel.value=cur;}
+function renderList(){
+  $("list").innerHTML=routines[cur].items.map((it,i)=>
+    `<li class="${i===idx?"active":i<idx?"done":""}"><span>${it[0]}</span><span>${fmt(it[1])}</span></li>`).join("");
+}
+function show(){
+  const items=routines[cur].items;
+  $("now").textContent=prep?"Przygotuj się":idx<0?"Gotowy":idx>=items.length?"Koniec 🙏":items[idx][0];
+  $("clock").textContent=fmt(Math.max(left,0));
+  $("next").textContent=(!prep&&idx>=0&&idx+1<items.length)?"Następna: "+items[idx+1][0]:"";
+  renderList();
+}
+let actx=null;
+function bowl(vol=0.5){
+  try{
+    actx=actx||new (window.AudioContext||window.webkitAudioContext)();
+    if(actx.state==="suspended")actx.resume();
+    const t=actx.currentTime;
+    [[196,.9],[294,.45],[392,.3],[587,.15]].forEach(([f,a])=>{
+      const o=actx.createOscillator(),g=actx.createGain();
+      o.frequency.value=f;o.type="sine";
+      g.gain.setValueAtTime(0,t);
+      g.gain.linearRampToValueAtTime(vol*a,t+0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001,t+4.5);
+      o.connect(g).connect(actx.destination);o.start(t);o.stop(t+4.6);
+    });
+  }catch(e){}
+  if(navigator.vibrate)navigator.vibrate(60);
+}
+function speak(text){
+  try{const u=new SpeechSynthesisUtterance(text);u.lang="pl-PL";u.rate=0.95;speechSynthesis.cancel();speechSynthesis.speak(u);}catch(e){}
+}
+function step(){
+  const items=routines[cur].items;
+  if(prep){prep=false;idx=0;left=items[0][1];bowl(0.35);if(items[0][2])speak(items[0][0]);show();return;}
+  idx++;
+  if(idx>=items.length){stop();bowl(0.6);left=0;show();return;}
+  left=items[idx][1];bowl(0.5);if(items[idx][2])speak(items[idx][0]);show();
+}
+function tick(){left--;if(left<=0)step();else show();}
+function start(){
+  if(running)return;
+  bowl(0.001); // odblokuj audio na iOS
+  if(idx<0||idx>=routines[cur].items.length){prep=true;idx=-1;left=5;}
+  running=true;timer=setInterval(tick,1000);show();
+  if("wakeLock" in navigator)navigator.wakeLock.request("screen").catch(()=>{});
+}
+function stop(){running=false;clearInterval(timer);}
+$("start").onclick=start;
+$("pause").onclick=()=>{stop();};
+$("skip").onclick=()=>{if(idx<0){start();return;}left=0;step();};
+$("reset").onclick=()=>{stop();idx=-1;left=0;prep=false;show();};
+sel.onchange=()=>{cur=+sel.value;stop();idx=-1;left=0;prep=false;show();};
+$("testSound").onclick=()=>bowl(0.5);
+$("loadPaste").onclick=()=>{
+  const items=$("paste").value.split("\n").map(l=>l.trim()).filter(Boolean).map(l=>{
+    const[name,when]=l.split("|").map(x=>(x||"").trim());
+    let sec=60;
+    if(when){if(when.includes(":")){const[m,s]=when.split(":");sec=(+m)*60+(+s||0);}else sec=+when||60;}
+    return [name.replace(/\*$/,"").trim(),sec,name.endsWith("*")?1:0];
+  }).filter(it=>it[0]);
+  if(!items.length)return;
+  routines.push({name:"Własny zestaw "+new Date().toLocaleDateString("pl-PL"),items});
+  try{localStorage.setItem("timer-routines",JSON.stringify(routines));}catch(e){}
+  cur=routines.length-1;renderSel();stop();idx=-1;left=0;show();
+};
+renderSel();show();
+</script>
+</body>
+</html>
